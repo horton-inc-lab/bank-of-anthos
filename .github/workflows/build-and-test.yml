@@ -1,0 +1,71 @@
+# Builds and tests the services on every pull request and on every push to main.
+# Add as .github/workflows/build-and-test.yml. Runs on GitHub's own runners with a read-only token and no secrets,
+# so code from a stranger's pull request reaches nothing of yours.
+name: build-and-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  java:
+    name: java ${{ matrix.module }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - src/ledger/balancereader
+          - src/ledger/ledgerwriter
+          - src/ledger/transactionhistory
+          - src/ledgermonolith        # no unit tests: this only proves it builds
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: build and test
+        run: mvn -B -ntp test
+        working-directory: ${{ matrix.module }}
+
+  python:
+    name: python ${{ matrix.service }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {service: src/accounts/contacts, tests: true}
+          - {service: src/accounts/userservice, tests: true}
+          - {service: src/frontend, tests: false}          # no unit tests: the locked libraries must install, the code must compile
+          - {service: src/loadgenerator, tests: false}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: install the locked libraries
+        run: uv sync --locked
+        working-directory: ${{ matrix.service }}
+      - name: test
+        if: matrix.tests
+        run: uv run --locked pytest -q -p no:warnings
+        working-directory: ${{ matrix.service }}
+      - name: compile
+        if: ${{ !matrix.tests }}
+        run: uv run --locked python -m compileall -q -x '\.venv' .
+        working-directory: ${{ matrix.service }}
